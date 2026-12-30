@@ -619,6 +619,7 @@ impl Text {
                     run.synthetic_bold,
                     run.synthetic_italic,
                     self.font_library.inner.read().hinting,
+                    self.font_library.inner.read().antialias,
                     &run.coords,
                 )?;
                 let is_color = raw.is_color;
@@ -664,6 +665,7 @@ impl Text {
                     run.synthetic_bold,
                     run.synthetic_italic,
                     self.font_library.inner.read().hinting,
+                    self.font_library.inner.read().antialias,
                     &run.coords,
                 )?;
                 let is_color = raw.is_color;
@@ -751,6 +753,7 @@ impl Text {
                 run.synthetic_bold,
                 run.synthetic_italic,
                 self.font_library.inner.read().hinting,
+                self.font_library.inner.read().antialias,
                 &run.coords,
             )?;
             (
@@ -1238,6 +1241,7 @@ fn rasterize_swash_glyph(
     synthetic_bold: bool,
     synthetic_italic: bool,
     hint: bool,
+    antialias: bool,
     coords: &[i16],
 ) -> Option<SwashRawGlyph> {
     use swash::scale::{
@@ -1262,11 +1266,17 @@ fn rasterize_swash_glyph(
         .normalized_coords(coords.iter())
         .build();
 
-    let sources: &[Source] =
-        match crate::font::select_color_bitmap(font_ref, glyph_id, size_px) {
-            Some(bitmap) => &[Source::ColorOutline(0), bitmap, Source::Outline],
-            None => &[Source::ColorOutline(0), Source::Outline],
-        };
+    let mut sources: Vec<Source> = vec![Source::ColorOutline(0)];
+    if let Some(bitmap) = crate::font::select_color_bitmap(font_ref, glyph_id, size_px) {
+        sources.push(bitmap);
+    }
+    if !antialias {
+        // Bitmap fonts (e.g. Terminus TTF) ship hand-tuned strikes;
+        // use them at their exact size instead of thresholding outlines.
+        sources.push(Source::Bitmap(swash::scale::StrikeWith::ExactSize));
+    }
+    sources.push(Source::Outline);
+    let sources: &[Source] = &sources;
     let mut image = GlyphImage::new();
     let embolden_amount = if synthetic_bold {
         (size_px / 14.0).max(1.0)
@@ -1292,6 +1302,12 @@ fn rasterize_swash_glyph(
 
     crate::font::normalize_color_bitmap(&mut image);
     let is_color = image.content == Content::Color;
+    if !antialias && !is_color {
+        // Alpha mask: one coverage byte per pixel. Snap to on/off.
+        for a in image.data.iter_mut() {
+            *a = if *a >= 128 { 255 } else { 0 };
+        }
+    }
     Some(SwashRawGlyph {
         width: image.placement.width,
         height: image.placement.height,
@@ -2048,14 +2064,47 @@ mod tests {
         let wght = u32::from_be_bytes(*b"wght");
         let bold = crate::font::normalized_coords(&font, &[(wght, 700.0)]);
         let draw = |ctx: &mut swash::scale::ScaleContext, coords: &[i16]| {
-            rasterize_swash_glyph(ctx, &entry, glyph, 32.0, false, false, true, coords)
-                .expect("glyph")
-                .bytes
+            rasterize_swash_glyph(
+                ctx, &entry, glyph, 32.0, false, false, true, true, coords,
+            )
+            .expect("glyph")
+            .bytes
         };
         let regular = draw(&mut swash::scale::ScaleContext::new(), &[]);
         let mut shared = swash::scale::ScaleContext::new();
         assert_ne!(draw(&mut shared, &bold[..]), regular);
         assert_eq!(draw(&mut shared, &[]), regular);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn antialias_off_snaps_coverage_to_on_or_off() {
+        let data = crate::font::SharedData::new(
+            crate::font::constants::FONT_CASCADIA_CODE_NF.to_vec(),
+        );
+        let font = swash::FontRef::from_index(data.as_ref(), 0).expect("bundled font");
+        let entry = (data.clone(), font.offset, font.key);
+        let glyph = font.charmap().map('a');
+        let has_gray = |antialias: bool| {
+            let mut ctx = swash::scale::ScaleContext::new();
+            rasterize_swash_glyph(
+                &mut ctx,
+                &entry,
+                glyph,
+                32.0,
+                false,
+                false,
+                true,
+                antialias,
+                &[],
+            )
+            .expect("glyph")
+            .bytes
+            .iter()
+            .any(|a| !matches!(a, 0 | 255))
+        };
+        assert!(has_gray(true));
+        assert!(!has_gray(false));
     }
 
     // A font reload hands the UI text renderer a new library. Every

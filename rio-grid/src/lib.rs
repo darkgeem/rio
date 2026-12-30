@@ -1395,6 +1395,8 @@ pub struct GridGlyphRasterizer {
         bool,
         std::sync::Arc<Vec<rio_backend::sugarloaf::swash::Setting<u16>>>,
     )>,
+    /// `fonts.antialias`, refreshed together with `lib_settings`.
+    lib_antialias: bool,
     /// Each face's instance as normalized coordinates, from
     /// `FontData.variations`; see `sugarloaf::font::normalized_coords`.
     #[cfg(not(target_os = "macos"))]
@@ -1443,6 +1445,7 @@ impl GridGlyphRasterizer {
             #[cfg(target_os = "macos")]
             handle_cache: FxHashMap::default(),
             lib_settings: None,
+            lib_antialias: true,
             #[cfg(not(target_os = "macos"))]
             variations_cache: FxHashMap::default(),
             #[cfg(not(target_os = "macos"))]
@@ -1486,6 +1489,7 @@ impl GridGlyphRasterizer {
         if self.lib_settings.is_none() {
             let lib = font_library.inner.read();
             self.lib_settings = Some((lib.hinting, lib.features.clone()));
+            self.lib_antialias = lib.antialias;
         }
         self.lib_settings.clone().unwrap()
     }
@@ -3649,14 +3653,23 @@ fn rasterize_glyph_native(
         .normalized_coords(coords.iter())
         .build();
 
-    let sources: &[Source] = match rio_backend::sugarloaf::font::select_color_bitmap(
+    let mut sources: Vec<Source> = vec![Source::ColorOutline(0)];
+    if let Some(bitmap) = rio_backend::sugarloaf::font::select_color_bitmap(
         font_ref,
         glyph_id,
         size_u16 as f32,
     ) {
-        Some(bitmap) => &[Source::ColorOutline(0), bitmap, Source::Outline],
-        None => &[Source::ColorOutline(0), Source::Outline],
-    };
+        sources.push(bitmap);
+    }
+    if !rasterizer.lib_antialias {
+        // Bitmap fonts (e.g. Terminus TTF) ship hand-tuned strikes;
+        // use them at their exact size instead of thresholding outlines.
+        sources.push(Source::Bitmap(
+            rio_backend::sugarloaf::swash::scale::StrikeWith::ExactSize,
+        ));
+    }
+    sources.push(Source::Outline);
+    let sources: &[Source] = &sources;
     let mut image = GlyphImage::new();
     let embolden_amount = if synthetic_bold {
         (size_u16 as f32 / 14.0).max(1.0)
@@ -3680,6 +3693,12 @@ fn rasterize_glyph_native(
     }
     rio_backend::sugarloaf::font::normalize_color_bitmap(&mut image);
     let is_color = image.content == Content::Color;
+    if !rasterizer.lib_antialias && !is_color {
+        // `fonts.antialias = false`: snap alpha coverage to on/off.
+        for a in image.data.iter_mut() {
+            *a = if *a >= 128 { 255 } else { 0 };
+        }
+    }
     Some(RawGlyph {
         width: image.placement.width,
         height: image.placement.height,

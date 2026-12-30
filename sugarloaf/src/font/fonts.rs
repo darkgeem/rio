@@ -134,6 +134,10 @@ pub struct SugarloafFonts {
     pub size: f32,
     #[serde(default = "default_bool_true")]
     pub hinting: bool,
+    /// When false, glyph coverage is snapped to fully on/off pixels
+    /// (no grayscale antialiasing). Color glyphs are untouched.
+    #[serde(default = "default_bool_true")]
+    pub antialias: bool,
     #[serde(default = "Option::default")]
     pub features: Option<Vec<String>>,
     /// Break shaping runs around the cursor cell, so a ligature under
@@ -180,6 +184,7 @@ impl Default for SugarloafFonts {
             features: None,
             cursor_shaping_break: true,
             hinting: true,
+            antialias: true,
             size: default_font_size(),
             family: None,
             regular: SugarloafFont::default(),

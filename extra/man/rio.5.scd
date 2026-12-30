@@ -193,6 +193,14 @@ This section documents the *[fonts]* table of the configuration file.
 
 	Default: _true_
 
+*antialias* = _true_ | _false_
+
+	Antialias glyph edges. When _false_, every glyph pixel is fully on or off,
+	and bitmap strikes embedded in the font are used at their exact size.
+	Color glyphs are not affected. Has no effect on macOS.
+
+	Default: _true_
+
 *symbol-map* = [{ chars = _"<string>"_, family = _"<string>"_ },]
 
 	Map specific character ranges to fonts.

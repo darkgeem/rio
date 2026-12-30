@@ -590,6 +590,7 @@ pub struct FontLibraryData {
     pub inner: FxHashMap<usize, FontEntry>,
     pub symbol_maps: Option<Vec<SymbolMap>>,
     pub hinting: bool,
+    pub antialias: bool,
     /// Parsed `fonts.features` entries, applied at shape time on every
     /// platform. Empty when the user set none.
     pub features: Arc<Vec<swash::Setting<u16>>>,
@@ -625,6 +626,7 @@ impl Default for FontLibraryData {
         Self {
             inner: FxHashMap::default(),
             hinting: true,
+            antialias: true,
             features: Arc::new(Vec::new()),
             symbol_maps: None,
             primary_metrics_cache: FxHashMap::default(),
@@ -886,6 +888,7 @@ impl FontLibraryData {
     pub fn load(&mut self, mut spec: SugarloafFonts) -> Vec<SugarloafFont> {
         // Configure hinting through spec
         self.hinting = spec.hinting;
+        self.antialias = spec.antialias;
         self.features = Arc::new(
             spec.features
                 .as_deref()
