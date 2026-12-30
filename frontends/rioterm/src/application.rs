@@ -2472,6 +2472,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                         route.window.screen.render_welcome();
                     }
                     RoutePath::Terminal => {
+                        // X11 `Expose` lands here with no terminal damage (e.g.
+                        // the WM re-mapped our frame on a workspace switch). The
+                        // server discarded our pixels, so always present; the
+                        // flag alone costs no row rebuilds.
+                        route
+                            .window
+                            .screen
+                            .ctx_mut()
+                            .current_mut()
+                            .renderable_content
+                            .pending_update
+                            .set_dirty();
                         if let Some(window_update) = route.window.screen.render() {
                             use crate::context::renderable::{
                                 BackgroundState, WindowUpdate,
